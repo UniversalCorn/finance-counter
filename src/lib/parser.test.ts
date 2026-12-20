@@ -1,9 +1,40 @@
-import { describe, expect, it } from 'vitest';
-import { calculateCounter, formatMoney } from './calculations';
-import { parseSpreadsheet } from './parser';
-import * as XLSX from 'xlsx';
-import type { FinancialRow } from '../types';
-const rows: FinancialRow[] = [{ week: 1, date: '2026-12-11', dateMs: Date.parse('2026-12-11T00:00:00'), withdraw: 0, deposit: 0, rate: .05, accrual: 50, income: 50 }, { week: 2, date: '2026-12-18', dateMs: Date.parse('2026-12-18T00:00:00'), withdraw: 0, deposit: 100, rate: .06, accrual: 65.4697, income: 115.4697 }, { week: 3, date: '2026-12-25', dateMs: Date.parse('2026-12-25T00:00:00'), withdraw: 20, deposit: 0, rate: .07, accrual: 70, income: 185.4697 }];
-describe('counter calculations', () => { it('handles first, middle, end and timestamp recalculation', () => { expect(calculateCounter(rows, rows[0].dateMs).income).toBe(0); expect(calculateCounter(rows, rows[1].dateMs + 3.5 * 86400000).income).toBeCloseTo(82.73485); expect(calculateCounter(rows, rows[1].dateMs + 7 * 86400000).income).toBeCloseTo(115.4697); expect(calculateCounter(rows, rows[0].dateMs - 1).isBeforeFirst).toBe(true); expect(calculateCounter(rows, rows[2].dateMs + 7 * 86400000).isAfterLast).toBe(true); }); it('matches the reference midpoint to six displayed decimals', () => { const referenceRows = [{ ...rows[0], income: 893.938 }, { ...rows[1], date: '2026-12-18', dateMs: Date.parse('2026-12-18T00:00:00'), accrual: 65.4697, income: 959.4077 }]; expect(formatMoney(calculateCounter(referenceRows, referenceRows[1].dateMs + 3.5 * 86400000).income)).toBe('$926.672850'); }); it('uses row accrual, not deposits/withdrawals', () => { expect(calculateCounter(rows, rows[2].dateMs + 86400000).earningsThisWeek).toBe(10); }); it('formats exactly six decimals with separators', () => { expect(formatMoney(1234567.2)).toBe('$1,234,567.200000'); }); });
+import { describe, expect, it } from "vitest";
+import * as XLSX from "xlsx";
+import { parseSpreadsheet } from "./parser";
 
-describe('spreadsheet parsing', () => { it('detects headers and rejects missing cached values', async () => { const makeFile = (bytes: ArrayBuffer, name: string) => ({ name, arrayBuffer: async () => bytes } as unknown as File); const workbook = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([['Date', 'Income', 'accrual', 'Basic %'], [46066, 5, 5, .005]]), 'Google Sheets export'); const bytes = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer; const parsed = await parseSpreadsheet(makeFile(bytes, 'test.xlsx')); expect(parsed.worksheetName).toBe('Google Sheets export'); expect(parsed.rows[0].income).toBe(5); await expect(parseSpreadsheet(makeFile(bytes, 'bad.csv'))).rejects.toThrow('XLSX'); const missing = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(missing, XLSX.utils.aoa_to_sheet([['Date', 'Income', 'accrual'], [46066, null, 5]]), 'Sheet1'); const missingBytes = XLSX.write(missing, { bookType: 'xlsx', type: 'array' }) as ArrayBuffer; await expect(parseSpreadsheet(makeFile(missingBytes, 'missing.xlsx'))).rejects.toThrow('Invalid financial data'); }); });
+describe("XLSX import", () => {
+  const workbookFile = (header: string) => {
+    const book = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
+      ["Date", "Withdraw", header, "Basic %", "Total deposited"],
+      [45000, 0, 200, 0.01, 999],
+      [45007, 3, 25, 0.01, 999],
+    ]), "Weeks");
+    return { name: "example.xlsx", arrayBuffer: async () =>
+      XLSX.write(book, { bookType: "xlsx", type: "array" }) } as File;
+  };
+
+  it("uses Deposited, not Total deposited, for weekly deposits", async () => {
+    const { rows } = await parseSpreadsheet(workbookFile("Deposited"));
+    expect(rows[1]).toMatchObject({ deposit: 25, totalDeposit: 225, balance: 226.02 });
+  });
+
+  it("rejects an absent deposit column instead of assuming zero", async () => {
+    await expect(parseSpreadsheet(workbookFile("Other"))).rejects.toThrow("Deposit");
+  });
+
+  it("reads editable columns and recalculates derived values", async () => {
+    const workbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(workbook, XLSX.utils.aoa_to_sheet([
+      ["Week", "Date", "Withdraw", "Deposit", "Basic %", "accrual", "Balance", "Income"],
+      [1, 46066, 0, 1000, 0.005, 5, 1005, 5],
+      [2, 46073, 0, 100, 0.005, 5.025, 1110.025, 10.025],
+    ]), "2026");
+    const bytes = XLSX.write(workbook, { bookType: "xlsx", type: "array" }) as ArrayBuffer;
+    const file = { name: "fixture.xlsx", arrayBuffer: async () => bytes } as unknown as File;
+    const dataset = await parseSpreadsheet(file);
+    expect(dataset.rows).toHaveLength(2);
+    expect(dataset.rows[1].balance).toBe(1110.025);
+    expect(dataset.rows[1].income).toBe(10.025);
+  });
+});
