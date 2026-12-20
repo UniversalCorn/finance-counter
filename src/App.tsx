@@ -21,6 +21,7 @@ import {
 } from "./lib/calculations";
 import { createBackup, parseBackup } from "./lib/backup";
 import { parseSpreadsheet } from "./lib/parser";
+import { downloadExample, exampleFile } from "./lib/example";
 import {
   clearFinancialData,
   inputRows,
@@ -108,11 +109,13 @@ function displayCell(
 function Setup({
   onCreate,
   onImport,
+  onExample,
   currency,
   setCurrency,
 }: {
   onCreate: (rows: FinancialInputRow[], currency: string) => void;
   onImport: (file?: File) => void;
+  onExample: () => void;
   currency: string;
   setCurrency: (value: string) => void;
 }) {
@@ -227,6 +230,12 @@ function Setup({
       <p className="mt-3 text-center text-xs text-slate-600">
         Import an XLSX spreadsheet or a previously exported JSON backup.
       </p>
+      <button onClick={onExample} className="mt-4 w-full rounded-xl border border-emerald-400/30 py-3 text-sm font-semibold text-emerald-300 hover:bg-emerald-400/10">
+        Use example
+      </button>
+      <button onClick={downloadExample} className="mx-auto mt-3 flex items-center gap-2 text-xs text-emerald-300 hover:underline">
+        <Download size={14} /> Download example (.xlsx)
+      </button>
     </section>
   );
 }
@@ -636,18 +645,24 @@ export default function App() {
     anchor.click();
     URL.revokeObjectURL(url);
   };
-  const importBackup = async (file?: File) => {
-    if (!file) return;
+  const importBackup = async (source?: File | "example") => {
+    if (!source) return;
     try {
+      const file = source === "example" ? exampleFile() : source;
       const restored = file.name.toLowerCase().endsWith(".xlsx")
         ? await parseSpreadsheet(file)
         : parseBackup(await file.text());
       if (
         dataset &&
-        !confirm("Replace existing financial data with this backup?")
+        !confirm(source === "example"
+          ? "Replace your saved table with 12 fictional weeks? Export JSON first if you want to keep your data."
+          : "Replace existing financial data with this file?")
       )
         return;
+      if (source === "example") restored.config.currency = currency;
       await saveDataset(restored);
+      setError("");
+      if (source === "example") setView("table");
       setHistory([]);
       setFuture([]);
       setDataset(restored);
@@ -779,6 +794,7 @@ export default function App() {
           <Setup
             onCreate={create}
             onImport={(file) => void importBackup(file)}
+            onExample={() => void importBackup("example")}
             currency={currency}
             setCurrency={setCurrency}
           />
@@ -861,6 +877,12 @@ export default function App() {
           <section className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/[0.07] bg-white/[0.02] p-4 text-xs text-slate-500">
             <span>{saveState || "Saved locally in this browser"}</span>
             <span className="ml-auto flex flex-wrap gap-2">
+              <button className="toolButton" onClick={() => void importBackup("example")}>
+                Use example
+              </button>
+              <button className="toolButton" onClick={downloadExample}>
+                <Download size={14} /> Download example (.xlsx)
+              </button>
               <button className="toolButton" onClick={exportBackup}>
                 <Download size={14} /> Export JSON
               </button>

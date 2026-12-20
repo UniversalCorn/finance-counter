@@ -1,8 +1,19 @@
 import { describe, expect, it } from "vitest";
 import * as XLSX from "xlsx";
 import { parseSpreadsheet } from "./parser";
+import { exampleWorkbook } from "./example";
 
 describe("XLSX import", () => {
+  it("imports the downloadable example across a daylight saving transition", async () => {
+    const book = exampleWorkbook(new Date(2026, 9, 28));
+    const bytes = XLSX.writeXLSX(book, { type: "array" });
+    const { rows } = await parseSpreadsheet({
+      name: "example.xlsx", arrayBuffer: async () => bytes,
+    } as File);
+    expect(rows).toHaveLength(12);
+    expect(rows[2]).toMatchObject({ date: "2026-10-28", totalDeposit: 575, rate: .005 });
+    expect(rows[3].withdraw).toBe(25);
+  });
   const workbookFile = (header: string) => {
     const book = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet([
